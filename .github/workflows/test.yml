@@ -2,16 +2,34 @@ name: test
 
 on:
   push:
+    tags:
+      - '*'
 
 jobs:
   test:
     runs-on: ubuntu-latest
+    permissions:
+      id-token: write # actions/attest
+      attestations: write # actions/attest
+      artifact-metadata: write # actions/attest
+      contents: write # gh release
     steps:
-      - uses: actions/checkout@v6
-      - uses: skaji/action-generate-tarball@v1
+      - run: |
+          mkdir -p linux-amd64 linux-arm64 darwin-amd64 darwin-arm64
+          echo a > linux-amd64/a.txt
+          echo b > linux-arm64/b.txt
+          echo c > darwin-amd64/c.txt
+          echo d > darwin-arm64/d.txt
+      - uses: actions/attest@v4
+        id: attest
         with:
-          top-directory: foo
-          exclude: |
-            ^\.
-            ^test.sh$
-      - run: tar tf foo.tar.gz
+          subject-path: |
+            linux-*/*.txt
+            darwin-*/*.txt
+      - name: create release and upload release assets
+        run: |
+          gh release create --repo ${{ github.repository }} ${{ github.ref }} \
+            --notes "Artifact attestation: ${{ steps.attest.outputs.attestation-url }}" \
+            linux-*/*.txt darwin-*/*.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
