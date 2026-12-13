@@ -7,76 +7,63 @@ on:
 
 jobs:
   investigate:
-    runs-on: macos-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - perl: /usr/bin/perl
-            sudo: 'sudo -H'
-          - perl: /opt/homebrew/bin/perl
-            sudo: ''
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v7
         with:
           repository: skaji/cpm
           ref: experiment-generate-sbom
-      - name: Install cpm test dependencies
-        run: curl -fsSL https://raw.githubusercontent.com/skaji/cpm/main/cpm | ${{ matrix.sudo }} ${{ matrix.perl }} - install -g --top-level-phase runtime,test,develop --top-level-relationship requires,recommends --show-build-log-on-failure
-      - name: Inspect Perl and TLS modules
+      - name: Install dependencies
+        run: curl -fsSL https://raw.githubusercontent.com/skaji/cpm/main/cpm | sudo -H /usr/bin/perl - install -g --top-level-phase runtime,test,develop --top-level-relationship requires,recommends --show-build-log-on-failure
+      - name: Record environment
         run: |
-          ${{ matrix.perl }} -V:version -V:archname -V:osvers
-          ${{ matrix.perl }} -MHTTP::Tiny -e 'print "HTTP::Tiny $HTTP::Tiny::VERSION\n"; for my $m (qw(IO::Socket::SSL Net::SSLeay Mozilla::CA LWP::UserAgent)) { eval "require $m"; if ($@) { print "$m unavailable: $@\n" } else { no strict "refs"; print "$m ", ${"${m}::VERSION"} // "unknown", " from ", $INC{join("/", split(/::/, $m)) . ".pm"}, "\n" } }'
-          curl -fsSI https://cpan.metacpan.org/modules/02packages.details.txt.gz | head -15
-      - name: Reproduce 02packages resolver
+          sw_vers
+          /usr/bin/perl -MHTTP::Tiny -MIO::Socket::SSL -MNet::SSLeay -e 'print "HTTP::Tiny=$HTTP::Tiny::VERSION IO::Socket::SSL=$IO::Socket::SSL::VERSION Net::SSLeay=$Net::SSLeay::VERSION ", Net::SSLeay::SSLeay_version(0), "\n"'
+      - name: Compare repeated runs
         shell: bash
         run: |
-          for attempt in 1 2 3; do
-            home="$RUNNER_TEMP/cpm-home-$attempt"
-            local_lib="$RUNNER_TEMP/cpm-local-$attempt"
-            echo "=== attempt $attempt ==="
-            set +e
-            ${{ matrix.perl }} -Ilib script/cpm install -L "$local_lib" --home "$home" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$RUNNER_TEMP/cpm-$attempt.log" 2>&1
-            status=$?
-            set -e
-            echo "exit=$status"
-            if [ "$status" -ne 0 ]; then
-              cat "$RUNNER_TEMP/cpm-$attempt.log"
-              tail -150 "$home/build.log" || true
-            else
-              grep -E 'You have HTTP|Fetching|02packages|common.sense|Successfully installed' "$home/build.log" | tail -25 || true
-            fi
-          done
-      - name: Compare worker counts with diagnostics
-        if: matrix.perl == '/usr/bin/perl'
-        shell: bash
-        run: |
+          cp lib/App/cpm/CLI.pm "$RUNNER_TEMP/original-cli.pm"
+          cp lib/App/cpm/HTTP.pm "$RUNNER_TEMP/original-http.pm"
           python3 - <<'PY'
           from pathlib import Path
           path = Path('lib/App/cpm/CLI.pm')
           code = path.read_text()
           original = '        after_work => sub ($result, @) {\n'
           replacement = '''        after_work => sub ($result, $pipe, @) {
-              if (!defined $result && $pipe->{pid}) {
-                  require POSIX;
-                  my $pid = waitpid($pipe->{pid}, POSIX::WNOHANG());
-                  warn "DEBUG worker=$pipe->{pid} waitpid=$pid status=$? signal=" . ($? & 127) . " exit=" . ($? >> 8) . "\\n";
+              if (!defined $result && $pipe->{pid} > 0) {
+                  my $pid = waitpid($pipe->{pid}, 0);
+                  my $status = $?;
+                  warn "DIAGNOSTIC worker=$pipe->{pid} waitpid=$pid status=$status signal=" . ($status & 127) . " exit=" . ($status >> 8) . "\\n";
               }
           '''
           assert code.count(original) == 1
           path.write_text(code.replace(original, replacement))
           PY
-          for workers in 1 5; do
-            for attempt in 1 2 3 4 5 6; do
-              home="$RUNNER_TEMP/compare-home-$workers-$attempt"
-              local_lib="$RUNNER_TEMP/compare-local-$workers-$attempt"
+          for mode in original no-keep-alive; do
+            cp "$RUNNER_TEMP/original-http.pm" lib/App/cpm/HTTP.pm
+            if [[ "$mode" == no-keep-alive ]]; then
+              python3 - <<'PY'
+          from pathlib import Path
+          path = Path('lib/App/cpm/HTTP.pm')
+          text = path.read_text()
+          original = '        verify_SSL => 1,\n        %args,\n'
+          assert text.count(original) == 1
+          path.write_text(text.replace(original, original + '        keep_alive => 0,\n'))
+          PY
+            fi
+            failures=0
+            for attempt in {1..35}; do
+              base="$RUNNER_TEMP/$mode-$attempt"
               set +e
-              /usr/bin/perl -Ilib script/cpm install -L "$local_lib" --home "$home" -w "$workers" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$RUNNER_TEMP/compare-$workers-$attempt.log" 2>&1
+              /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
               status=$?
               set -e
-              echo "workers=$workers attempt=$attempt exit=$status"
-              if [ "$status" -ne 0 ]; then
-                grep -Ei 'DEBUG|missing task|failed|error|signal' "$RUNNER_TEMP/compare-$workers-$attempt.log" || true
+              echo "$mode attempt=$attempt exit=$status"
+              if (( status != 0 )); then
+                failures=$((failures + 1))
+                cat "$base.log"
+                tail -12 "$base-home/build.log" || true
               fi
             done
+            echo "RESULT $mode failures=$failures/35"
           done
