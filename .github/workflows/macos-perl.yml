@@ -15,55 +15,51 @@ jobs:
           ref: experiment-generate-sbom
       - name: Install dependencies
         run: curl -fsSL https://raw.githubusercontent.com/skaji/cpm/main/cpm | sudo -H /usr/bin/perl - install -g --top-level-phase runtime,test,develop --top-level-relationship requires,recommends --show-build-log-on-failure
-      - name: Record environment
-        run: |
-          sw_vers
-          /usr/bin/perl -MHTTP::Tiny -MIO::Socket::SSL -MNet::SSLeay -e 'print "HTTP::Tiny=$HTTP::Tiny::VERSION IO::Socket::SSL=$IO::Socket::SSL::VERSION Net::SSLeay=$Net::SSLeay::VERSION ", Net::SSLeay::SSLeay_version(0), "\n"'
-      - name: Compare repeated runs
+      - name: Install crash diagnostics
         shell: bash
         run: |
-          cp lib/App/cpm/CLI.pm "$RUNNER_TEMP/original-cli.pm"
-          cp lib/App/cpm/HTTP.pm "$RUNNER_TEMP/original-http.pm"
-          python3 - <<'PY'
-          from pathlib import Path
-          path = Path('lib/App/cpm/CLI.pm')
-          code = path.read_text()
-          original = '        after_work => sub ($result, @) {\n'
-          replacement = '''        after_work => sub ($result, $pipe, @) {
-              if (!defined $result && $pipe->{pid} > 0) {
-                  my $pid = waitpid($pipe->{pid}, 0);
-                  my $status = $?;
-                  warn "DIAGNOSTIC worker=$pipe->{pid} waitpid=$pid status=$status signal=" . ($status & 127) . " exit=" . ($status >> 8) . "\\n";
-              }
-          '''
-          assert code.count(original) == 1
-          path.write_text(code.replace(original, replacement))
-          PY
-          for mode in original no-keep-alive; do
-            cp "$RUNNER_TEMP/original-http.pm" lib/App/cpm/HTTP.pm
-            if [[ "$mode" == no-keep-alive ]]; then
-              python3 - <<'PY'
-          from pathlib import Path
-          path = Path('lib/App/cpm/HTTP.pm')
-          text = path.read_text()
-          original = '        verify_SSL => 1,\n        %args,\n'
-          assert text.count(original) == 1
-          path.write_text(text.replace(original, original + '        keep_alive => 0,\n'))
-          PY
-            fi
+          cat > "$RUNNER_TEMP/crashtrace.c" <<'C'
+          #include <signal.h>
+          #include <execinfo.h>
+          #include <unistd.h>
+          static void trace(int sig) {
+              void *frames[80];
+              int count = backtrace(frames, 80);
+              const char prefix[] = "\nNATIVE CRASH BACKTRACE\n";
+              write(2, prefix, sizeof(prefix)-1);
+              backtrace_symbols_fd(frames, count, 2);
+              signal(sig, SIG_DFL);
+          }
+          __attribute__((constructor)) static void init(void) { signal(SIGSEGV, trace); }
+          C
+          cc -dynamiclib -g -o "$RUNNER_TEMP/crashtrace.dylib" "$RUNNER_TEMP/crashtrace.c"
+          cat > "$RUNNER_TEMP/CrashTrace.pm" <<'PERL'
+          package CrashTrace;
+          use DynaLoader ();
+          our $handle = DynaLoader::dl_load_file("$ENV{RUNNER_TEMP}/crashtrace.dylib", 0)
+              or die DynaLoader::dl_error();
+          1;
+          PERL
+      - name: Compare HTTP backends and capture crash stacks
+        shell: bash
+        run: |
+          export PERL5OPT=-MCrashTrace
+          export PERL5LIB="$RUNNER_TEMP"
+          for backend in httptiny curl; do
             failures=0
-            for attempt in {1..35}; do
-              base="$RUNNER_TEMP/$mode-$attempt"
+            for attempt in {1..25}; do
+              base="$RUNNER_TEMP/$backend-$attempt"
               set +e
-              /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
+              /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --http-backend "$backend" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
               status=$?
               set -e
-              echo "$mode attempt=$attempt exit=$status"
+              echo "$backend attempt=$attempt exit=$status"
               if (( status != 0 )); then
                 failures=$((failures + 1))
                 cat "$base.log"
-                tail -12 "$base-home/build.log" || true
+                tail -5 "$base-home/build.log" || true
               fi
             done
-            echo "RESULT $mode failures=$failures/35"
+            echo "RESULT $backend failures=$failures/25"
           done
+          ls -lt ~/Library/Logs/DiagnosticReports 2>/dev/null | head -20 || true
