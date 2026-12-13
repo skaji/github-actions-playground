@@ -1,0 +1,49 @@
+name: Investigate macOS system Perl
+
+on:
+  push:
+    branches:
+      - investigate-macos-perl
+
+jobs:
+  investigate:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - perl: /usr/bin/perl
+            sudo: 'sudo -H'
+          - perl: /opt/homebrew/bin/perl
+            sudo: ''
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/cpm
+          ref: experiment-generate-sbom
+      - name: Install cpm test dependencies
+        run: curl -fsSL https://raw.githubusercontent.com/skaji/cpm/main/cpm | ${{ matrix.sudo }} ${{ matrix.perl }} - install -g --top-level-phase runtime,test,develop --top-level-relationship requires,recommends --show-build-log-on-failure
+      - name: Inspect Perl and TLS modules
+        run: |
+          ${{ matrix.perl }} -V:version -V:archname -V:osvers
+          ${{ matrix.perl }} -MHTTP::Tiny -e 'print "HTTP::Tiny $HTTP::Tiny::VERSION\n"; for my $m (qw(IO::Socket::SSL Net::SSLeay Mozilla::CA LWP::UserAgent)) { eval "require $m"; if ($@) { print "$m unavailable: $@\n" } else { no strict "refs"; print "$m ", ${"${m}::VERSION"} // "unknown", " from ", $INC{join("/", split(/::/, $m)) . ".pm"}, "\n" } }'
+          curl -fsSI https://cpan.metacpan.org/modules/02packages.details.txt.gz | head -15
+      - name: Reproduce 02packages resolver
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            home="$RUNNER_TEMP/cpm-home-$attempt"
+            local_lib="$RUNNER_TEMP/cpm-local-$attempt"
+            echo "=== attempt $attempt ==="
+            set +e
+            ${{ matrix.perl }} -Ilib script/cpm install -L "$local_lib" --home "$home" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$RUNNER_TEMP/cpm-$attempt.log" 2>&1
+            status=$?
+            set -e
+            echo "exit=$status"
+            if [ "$status" -ne 0 ]; then
+              cat "$RUNNER_TEMP/cpm-$attempt.log"
+              tail -150 "$home/build.log" || true
+            else
+              grep -E 'You have HTTP|Fetching|02packages|common.sense|Successfully installed' "$home/build.log" | tail -25 || true
+            fi
+          done
