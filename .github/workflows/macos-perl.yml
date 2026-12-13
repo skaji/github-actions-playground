@@ -47,3 +47,36 @@ jobs:
               grep -E 'You have HTTP|Fetching|02packages|common.sense|Successfully installed' "$home/build.log" | tail -25 || true
             fi
           done
+      - name: Compare worker counts with diagnostics
+        if: matrix.perl == '/usr/bin/perl'
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path('lib/App/cpm/CLI.pm')
+          code = path.read_text()
+          original = '        after_work => sub ($result, @) {\n'
+          replacement = '''        after_work => sub ($result, $pipe, @) {
+              if (!defined $result && $pipe->{pid}) {
+                  require POSIX;
+                  my $pid = waitpid($pipe->{pid}, POSIX::WNOHANG());
+                  warn "DEBUG worker=$pipe->{pid} waitpid=$pid status=$? signal=" . ($? & 127) . " exit=" . ($? >> 8) . "\\n";
+              }
+          '''
+          assert code.count(original) == 1
+          path.write_text(code.replace(original, replacement))
+          PY
+          for workers in 1 5; do
+            for attempt in 1 2 3 4 5 6; do
+              home="$RUNNER_TEMP/compare-home-$workers-$attempt"
+              local_lib="$RUNNER_TEMP/compare-local-$workers-$attempt"
+              set +e
+              /usr/bin/perl -Ilib script/cpm install -L "$local_lib" --home "$home" -w "$workers" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$RUNNER_TEMP/compare-$workers-$attempt.log" 2>&1
+              status=$?
+              set -e
+              echo "workers=$workers attempt=$attempt exit=$status"
+              if [ "$status" -ne 0 ]; then
+                grep -Ei 'DEBUG|missing task|failed|error|signal' "$RUNNER_TEMP/compare-$workers-$attempt.log" || true
+              fi
+            done
+          done
