@@ -40,26 +40,21 @@ jobs:
               or die DynaLoader::dl_error();
           1;
           PERL
-          cat > "$RUNNER_TEMP/InitEarly.pm" <<'PERL'
-          package InitEarly;
-          use Darwin::InitObjC ();
-          Darwin::InitObjC::maybe_init();
-          1;
-          PERL
-      - name: Compare initialization timing
+      - name: Compare OS activity logging modes
         shell: bash
         run: |
           export PERL5LIB="$RUNNER_TEMP:$PWD/lib"
           /usr/bin/perl -MConfig -e 'print "perl=$^X perlpath=$Config{perlpath}\n"'
           failures_original=0
-          failures_early=0
+          failures_disabled=0
           for attempt in {1..35}; do
-            for mode in original early; do
+            for mode in original disabled; do
               base="$RUNNER_TEMP/$mode-$attempt"
-              if [[ "$mode" == early ]]; then
-                export PERL5OPT='-MCrashTrace -MInitEarly'
+              export PERL5OPT='-MCrashTrace'
+              if [[ "$mode" == disabled ]]; then
+                export OS_ACTIVITY_MODE=disable
               else
-                export PERL5OPT='-MCrashTrace'
+                unset OS_ACTIVITY_MODE
               fi
               set +e
               /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --http-backend httptiny --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
@@ -67,8 +62,8 @@ jobs:
               set -e
               echo "$mode attempt=$attempt exit=$status"
               if (( status != 0 )); then
-                if [[ "$mode" == early ]]; then
-                  failures_early=$((failures_early + 1))
+                if [[ "$mode" == disabled ]]; then
+                  failures_disabled=$((failures_disabled + 1))
                 else
                   failures_original=$((failures_original + 1))
                 fi
@@ -78,5 +73,5 @@ jobs:
             done
           done
           echo "RESULT original failures=$failures_original/35"
-          echo "RESULT early failures=$failures_early/35"
+          echo "RESULT disabled failures=$failures_disabled/35"
           ls -lt ~/Library/Logs/DiagnosticReports 2>/dev/null | head -20 || true
