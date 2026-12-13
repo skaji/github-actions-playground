@@ -1,0 +1,61 @@
+name: Investigate Windows unzip
+
+on:
+  push:
+    branches:
+      - investigate-windows-unzip
+  workflow_dispatch:
+
+jobs:
+  investigate:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/cpm
+          ref: experiment-generate-sbom
+      - name: Inspect tools before installation
+        shell: pwsh
+        run: |
+          Write-Host "ImageOS=$env:ImageOS ImageVersion=$env:ImageVersion"
+          Write-Host "PATH=$env:PATH"
+          foreach ($name in 'unzip.exe', 'tar.exe', '7z.exe', 'git.exe', 'choco.exe', 'perl.exe') {
+            $commands = @(Get-Command $name -All -ErrorAction SilentlyContinue)
+            if ($commands.Count) { $commands | ForEach-Object { Write-Host "$name => $($_.Source)" } }
+            else { Write-Host "$name => NOT FOUND" }
+          }
+          foreach ($path in @('C:\Program Files\Git\usr\bin\unzip.exe', 'C:\Strawberry\c\bin\unzip.exe', 'C:\ProgramData\chocolatey\bin\unzip.exe')) {
+            Write-Host "$path exists=$(Test-Path $path)"
+          }
+      - name: Install cpm test dependencies
+        shell: pwsh
+        run: |
+          curl.exe -fsSL https://raw.githubusercontent.com/skaji/cpm/main/cpm -o cpm-installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          perl cpm-installer install -g --top-level-phase runtime,test,develop --top-level-relationship requires,recommends --show-build-log-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Reproduce unpacker test before installing unzip
+        shell: pwsh
+        run: |
+          perl -MFile::Which -e 'my $p = File::Which::which(q(unzip)); print defined($p) ? qq(which=$p\n) : qq(which=NOT FOUND\n)'
+          prove -lv xt/installer/01_unpacker.t
+          Write-Host "Unpacker test exit before installation: $LASTEXITCODE"
+          exit 0
+      - name: Install unzip with Chocolatey
+        shell: pwsh
+        run: |
+          choco install unzip --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "$env:ChocolateyInstall\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+      - name: Verify unzip and rerun unpacker test
+        shell: pwsh
+        run: |
+          Get-Command unzip.exe -All | ForEach-Object { Write-Host "unzip.exe => $($_.Source)" }
+          perl -MFile::Which -e 'my $p = File::Which::which(q(unzip)); print defined($p) ? qq(which=$p\n) : qq(which=NOT FOUND\n)'
+          unzip -v
+          prove -lv xt/installer/01_unpacker.t
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
