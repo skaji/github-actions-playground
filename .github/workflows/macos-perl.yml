@@ -40,26 +40,43 @@ jobs:
               or die DynaLoader::dl_error();
           1;
           PERL
-      - name: Compare HTTP backends and capture crash stacks
+          cat > "$RUNNER_TEMP/InitEarly.pm" <<'PERL'
+          package InitEarly;
+          use Darwin::InitObjC ();
+          Darwin::InitObjC::maybe_init();
+          1;
+          PERL
+      - name: Compare initialization timing
         shell: bash
         run: |
-          export PERL5OPT=-MCrashTrace
-          export PERL5LIB="$RUNNER_TEMP"
-          for backend in httptiny curl; do
-            failures=0
-            for attempt in {1..25}; do
-              base="$RUNNER_TEMP/$backend-$attempt"
+          export PERL5LIB="$RUNNER_TEMP:$PWD/lib"
+          /usr/bin/perl -MConfig -e 'print "perl=$^X perlpath=$Config{perlpath}\n"'
+          failures_original=0
+          failures_early=0
+          for attempt in {1..35}; do
+            for mode in original early; do
+              base="$RUNNER_TEMP/$mode-$attempt"
+              if [[ "$mode" == early ]]; then
+                export PERL5OPT='-MCrashTrace -MInitEarly'
+              else
+                export PERL5OPT='-MCrashTrace'
+              fi
               set +e
-              /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --http-backend "$backend" --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
+              /usr/bin/perl -Ilib script/cpm install -L "$base-local" --home "$base-home" --http-backend httptiny --progress plain -v --resolver 02packages,https://cpan.metacpan.org common::sense >"$base.log" 2>&1
               status=$?
               set -e
-              echo "$backend attempt=$attempt exit=$status"
+              echo "$mode attempt=$attempt exit=$status"
               if (( status != 0 )); then
-                failures=$((failures + 1))
+                if [[ "$mode" == early ]]; then
+                  failures_early=$((failures_early + 1))
+                else
+                  failures_original=$((failures_original + 1))
+                fi
                 cat "$base.log"
                 tail -5 "$base-home/build.log" || true
               fi
             done
-            echo "RESULT $backend failures=$failures/25"
           done
+          echo "RESULT original failures=$failures_original/35"
+          echo "RESULT early failures=$failures_early/35"
           ls -lt ~/Library/Logs/DiagnosticReports 2>/dev/null | head -20 || true
