@@ -1,0 +1,25 @@
+name: Probe Strawberry Perl
+on:
+  push:
+    branches: [test-ppn-windows]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        perl: ['5.38','5.42']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          distribution: strawberry
+          perl-version: ${{ matrix.perl }}
+      - run: |
+          perl -V:archname -V:libperl -V:ccflags -V:byteorder -V:usemultiplicity -V:sizesize -V:i32size -V:ivsize -V:ptrsize -V:usedl
+          gcc --version
+          objdump -p (Get-Command perl.exe).Source | Select-String 'DLL Name|RunPerl|Perl_'
+          gcc -shared -O3 probe.c -o probe.dll
+          perl probe.pl
