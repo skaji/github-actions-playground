@@ -1,0 +1,86 @@
+name: Compare Windows TLS backends
+
+on:
+  push:
+    branches: [benchmark-tls-windows]
+
+permissions:
+  contents: read
+
+env:
+  TLS_REF: 67cc5fbeb5564c308db987585472783af74b76a3
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-tls
+          ref: ${{ env.TLS_REF }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/HTTP-Tiny
+          ref: 69445370b8271a617b367d2aec79ccc167d3f8c0
+          path: http-tiny
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-native
+          ref: e05d7346c259d7e80144dc42b84b44852ab9c1f5
+          path: ppn
+          persist-credentials: false
+      - name: Reproduce the macOS scripts on Linux
+        run: |
+          mkdir native-build
+          perl -Ippn/lib develop/fatpack-native.pl http-tiny/lib >native-build/native-get.pl
+          perl -Ippn/lib develop/fatpack-native.pl http-tiny/lib develop/bench-aesgcm.pl >native-build/bench.pl
+          cd native-build
+          sha256sum -c <<'EOF'
+          85f2cb477863da0ac003c8689389a1fbbda2abb190d8969fe961d8392a2667a6  native-get.pl
+          fe9525a9ae0170f6782405337aaf53e1f6c75dff807c78ca34507ec5820a9e82  bench.pl
+          EOF
+          perl native-get.pl --native --check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packed
+          path: native-build/*.pl
+          retention-days: 1
+          if-no-files-found: error
+
+  windows:
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-tls
+          ref: ${{ env.TLS_REF }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: packed
+          path: native-build
+      - name: Run the Linux-packed example with Strawberry Perl
+        env:
+          PURE_TLS_TEST_NATIVE: 1
+          PURE_TLS_FIXTURE: native-build/fixture.exe
+        run: |
+          Get-CimInstance Win32_Processor | Select-Object Name,NumberOfLogicalProcessors
+          Get-FileHash native-build/*.pl
+          go build -o native-build/fixture.exe develop/server.go
+          if ($LASTEXITCODE) { exit 1 }
+          perl native-build/native-get.pl --native --check
+          if ($LASTEXITCODE) { exit 1 }
+          prove -v xt/native-fatpack.t
+      - name: Benchmark verified loopback downloads
+        run: |
+          foreach ($mode in 'native', 'pure', 'pure', 'native', 'native', 'pure') {
+            Write-Output "Testing $mode"
+            $options = @('download', '9', '--file', '--fixture', 'native-build/fixture.exe', '--no-reference')
+            if ($mode -eq 'native') { $options += '--native' }
+            perl native-build/bench.pl @options
+            if ($LASTEXITCODE) { exit 1 }
+          }
