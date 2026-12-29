@@ -5,6 +5,7 @@ use experimental qw(lexical_subs signatures);
 
 use DynaLoader ();
 use File::Temp ();
+require Win32 if $^O eq 'MSWin32';
 
 # Windows locks mapped DLLs. Keep one reference per interpreter until
 # teardown, including for XSUBs inherited by a cloned interpreter.
@@ -25,17 +26,16 @@ sub load ($bytes) {
 }
 
 sub CLONE {
-    warn "CLONE\n"; return if $ENV{NOCLONE};
+    # DynaLoader's own CLONE may not have initialized its context yet.
     for my $mapping (@mappings) {
-        $mapping->{lib} = DynaLoader::dl_load_file($mapping->{path}, 0)
-            or die "Cannot retain native DLL: " . DynaLoader::dl_error();
+        my $lib = Win32::LoadLibrary($mapping->{path});
+        die "Cannot retain native DLL" unless $lib && $lib == $mapping->{lib};
     }
 }
 
 sub DESTROY ($self) {
-    warn "DESTROY $self->{path}\n"; return if $ENV{NOCLONE} && !$ENV{NOWORKER};
     return unless $self->{lib};
-    DynaLoader::dl_unload_file($self->{lib});
+    Win32::FreeLibrary($self->{lib});
     # Only the last interpreter can remove the mapped file.
     rmdir $self->{dir} if unlink $self->{path};
 }

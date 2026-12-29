@@ -35,6 +35,11 @@ my sub capture (@args) {
     return $out;
 }
 
+my sub check_exports (@names) {
+    my $expected = join ' ', map { "bridge_v1_$_" } qw(multi multi_wide single single_wide);
+    die "Unexpected exports: @names" unless join(' ', sort @names) eq $expected;
+}
+
 my sub inspect ($path) {
     my $imports;
     if ($windows) {
@@ -42,16 +47,22 @@ my sub inspect ($path) {
         my @dll = $info =~ /DLL Name:\s+(\S+)/g;
         die "Unexpected DLL imports: @dll" unless @dll == 1 && lc $dll[0] eq 'kernel32.dll';
         die "Expected AMD64 DLL" unless $info =~ /file format pei-x86-64/;
+        check_exports($info =~ /^\s*\[\s*\d+\]\s+(bridge_v1_\w+)\s*$/mg);
         say "$path: " . (-s $path) . " bytes, imports @dll";
         return;
     }
     if ($darwin) {
+        my $exports = capture('nm', '-gjU', $path);
+        $exports =~ s/^_//mg;
+        check_exports(split ' ', $exports);
         my $libs = capture('otool', '-L', $path);
         die "Unexpected library: $libs" if $libs =~ /^\s+(?!\/usr\/lib\/libSystem\.B\.dylib)/m;
         $imports = capture('nm', '-uj', $path);
         $imports =~ s/^dyld_stub_binder\n//mg;
         $imports =~ s/^_//mg;
     } else {
+        my $exports = capture($prefix . 'nm', '-D', '--defined-only', '-j', $path);
+        check_exports(split ' ', $exports);
         my $dynamic = capture($prefix . 'readelf', '-dW', $path);
         die "Unexpected dependency: $dynamic" if $dynamic =~ /NEEDED|VERNEED|TEXTREL/;
         $imports = capture($prefix . 'nm', '-D', '-uj', $path);

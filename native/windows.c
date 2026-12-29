@@ -1,12 +1,14 @@
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include "win-api.h"
 
 /* The Strawberry perl.exe imports RunPerl from its versioned Perl DLL.
  * Use the already relocated import address to identify that module. Never
  * search the filesystem for a DLL or run another loader inside DllMain. */
-FARPROC ppn_call_pv;
-FARPROC ppn_get_sv;
-FARPROC ppn_sv_2pv_flags;
-FARPROC ppn_sv_setpvn;
+BridgeProc ppn_call_pv;
+BridgeProc ppn_get_sv;
+BridgeProc ppn_sv_2pv_flags;
+BridgeProc ppn_sv_setpvn;
 
 static HMODULE perl_module(void)
 {
@@ -36,9 +38,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved)
     if (reason != DLL_PROCESS_ATTACH) return TRUE;
     HMODULE dll = perl_module();
     if (!dll) return FALSE;
-    ppn_call_pv = GetProcAddress(dll, "Perl_call_pv");
-    ppn_get_sv = GetProcAddress(dll, "Perl_get_sv");
-    ppn_sv_2pv_flags = GetProcAddress(dll, "Perl_sv_2pv_flags");
-    ppn_sv_setpvn = GetProcAddress(dll, "Perl_sv_setpvn");
+    ppn_call_pv = (BridgeProc)GetProcAddress(dll, "Perl_call_pv");
+    ppn_get_sv = (BridgeProc)GetProcAddress(dll, "Perl_get_sv");
+    ppn_sv_2pv_flags = (BridgeProc)GetProcAddress(dll, "Perl_sv_2pv_flags");
+    ppn_sv_setpvn = (BridgeProc)GetProcAddress(dll, "Perl_sv_setpvn");
     return ppn_call_pv && ppn_get_sv && ppn_sv_2pv_flags && ppn_sv_setpvn;
 }

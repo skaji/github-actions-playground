@@ -18,7 +18,7 @@ die $@ if !$target && $ENV{PPN_REQUIRE_BRIDGE};
 plan skip_all => $@ unless $target;
 
 my $windows = $^O eq 'MSWin32';
-my $dir = File::Temp->newdir;
+my $dir = File::Temp::tempdir(CLEANUP => 1);
 my $library = "$dir/test." . ($windows ? 'dll' : 'so');
 system($ENV{CC} // ($windows ? 'gcc' : 'cc'), '-O3', '-shared', $windows ? () : '-fPIC', 'eg/reverse.c',
     'xt/identity.c', '-o', $library) == 0 or die "Cannot build test library";
@@ -113,9 +113,13 @@ my sub repeated () {
 }
 ok repeated(), 'repeated calls preserve the surrounding argument stack';
 SKIP: {
-    skip 'Perl threads unavailable', 2 unless !$ENV{NOWORKER} && $Config{useithreads} && eval { require threads; 1 };
-    my @workers = map { threads->create(sub { warn "IN\n"; my $r = repeated(); warn "OUT\n"; $r }) } 1 .. 2;
+    skip 'Perl threads unavailable', 2 unless $Config{useithreads} && eval { require threads; 1 };
+    my @workers = map { threads->create(\&repeated) } 1 .. 2;
     ok $_->join, 'cloned interpreter and localized buffers' for @workers;
 }
 
+if ($windows) {
+    # The test owns the standalone file. No calls are allowed after this point.
+    ok DynaLoader::dl_unload_file($lib->{handle}{lib}), 'release test DLL';
+}
 done_testing;
