@@ -1,4 +1,4 @@
-name: Probe Strawberry Perl
+name: Test Windows install
 on:
   push:
     branches: [test-ppn-windows]
@@ -7,31 +7,28 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    env:
-      PPN_REQUIRE_BRIDGE: 1
-      PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
     steps:
       - uses: actions/checkout@v7
-      - name: Build once
+        with:
+          repository: skaji/perl-pure-native
+          ref: ad337317fdb4ca06f3427252d7ebc58273b97d09
+          persist-credentials: false
+      - run: perl develop/build-bridge.pl
+      - name: Assemble a candidate for this rehearsal
         run: |
-          perl -V:version
-          gcc --version
-          perl develop/build-bridge.pl
+          perl -Ilib -MPerl::Pure::Native::Bridge -MCompress::Zlib=uncompress -MMIME::Base64=decode_base64 -e 'my $images=Perl::Pure::Native::Bridge::images(); for my $t (keys %$images){open my $fh, q(>:raw), qq(native-build/bridge-$t) or die $!; print $fh uncompress(decode_base64($images->{$t}[1]))}'
           if ($LASTEXITCODE) { exit 1 }
-          perl develop/embed-bridge.pl
+          perl develop/embed-bridge.pl darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-amd64
           if ($LASTEXITCODE) { exit 1 }
-          gcc -shared -O3 eg/reverse.c -o reverse.dll
-      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: prove -Inative-build/lib -Ilib -rv xt
-      - uses: shogo82148/actions-setup-perl@v1
-        with:
-          distribution: strawberry
-          perl-version: '5.38'
-      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: prove -Inative-build/lib -Ilib -rv xt
-      - uses: shogo82148/actions-setup-perl@v1
-        with:
-          distribution: strawberry
-          perl-version: '5.42'
-      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: prove -Inative-build/lib -Ilib -rv xt
+          Copy-Item native-build/lib/Perl/Pure/Native/Bridge.pm lib/Perl/Pure/Native/Bridge.pm
+          git add lib
+          $tree = git write-tree
+          git -c tar.umask=0002 archive --format=tar.gz -9 --prefix=Perl-Pure-Native-v0.0.1/ --output=test.tar.gz "$tree"
+      - run: prove -lr t xt
+      - run: |
+          curl.exe -fsSLo cpm https://github.com/skaji/cpm/releases/download/v1.1.7/cpm
+          if ((Get-FileHash cpm).Hash -ne "7375479d039ed1fc97e79e6a333b72e5536247d6fd52ca7e2aac16b0142da959") { throw "Invalid cpm" }
+          perl cpm install -L deps 'Module::Build::Tiny~0.053'
+      - run: |
+          $env:PERL5LIB="$pwd/deps/lib/perl5"
+          perl develop/rehearse-release.pl --archive test.tar.gz --cpm cpm
