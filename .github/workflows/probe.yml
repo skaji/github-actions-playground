@@ -7,23 +7,31 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        perl: ['5.38','5.42']
+    env:
+      PPN_REQUIRE_BRIDGE: 1
+      PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
     steps:
       - uses: actions/checkout@v7
+      - name: Build once
+        run: |
+          perl -V:version
+          gcc --version
+          perl develop/build-bridge.pl
+          if ($LASTEXITCODE) { exit 1 }
+          perl develop/embed-bridge.pl
+          if ($LASTEXITCODE) { exit 1 }
+          gcc -shared -O3 eg/reverse.c -o reverse.dll
+      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
+      - run: perl -Inative-build/lib -Ilib xt/bridge.t
       - uses: shogo82148/actions-setup-perl@v1
         with:
           distribution: strawberry
-          perl-version: ${{ matrix.perl }}
-      - run: |
-          perl -V:archname -V:libperl -V:ccflags -V:byteorder -V:usemultiplicity -V:sizesize -V:i32size -V:ivsize -V:ptrsize -V:usedl
-          gcc --version
-          objdump -p (Get-Command perl.exe).Source | Select-String 'DLL Name|RunPerl|Perl_'
-          gcc -shared -O3 probe.c -o probe.dll
-          perl probe.pl
-          perl build-bridge.pl
-          objdump -p native-build/bridge-windows-amd64 | Select-String "bridge_v1|GetModule|GetProc|DLL Name"
-          Copy-Item native-build/bridge-windows-amd64 bridge.dll
-          perl -MDynaLoader -e "DynaLoader::dl_load_file(q(./bridge.dll),0) or die DynaLoader::dl_error()"
+          perl-version: '5.38'
+      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
+      - run: perl -Inative-build/lib -Ilib xt/bridge.t
+      - uses: shogo82148/actions-setup-perl@v1
+        with:
+          distribution: strawberry
+          perl-version: '5.42'
+      - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
+      - run: perl -Inative-build/lib -Ilib xt/bridge.t
