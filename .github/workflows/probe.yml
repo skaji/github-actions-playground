@@ -1,41 +1,21 @@
-name: Test Windows ABI compatibility
+name: Check the macOS 26 toolchain
 on:
   push:
     branches: [test-ppn-windows]
 permissions:
   contents: read
 jobs:
-  windows:
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        perl: ['5.24', '5.26', '5.28', '5.30', '5.34', '5.36']
+  macos:
+    runs-on: macos-26
     env:
       PPN_REQUIRE_BRIDGE: 1
-      PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+      - run: perl -V:version -V:archname
+      - run: prove -l t/00_use.t t/images.t t/cli.t
+      - run: prove -lr xt
       - run: perl develop/build-bridge.pl
       - run: perl develop/embed-bridge.pl
-      - run: Get-FileHash native-build/bridge-windows-amd64
-      - uses: shogo82148/actions-setup-perl@v1
-        with:
-          distribution: strawberry
-          perl-version: ${{ matrix.perl }}
-      - run: perl -V:version -V:archname -V:ccflags
-      - run: prove -l t/00_use.t t/cli.t t/images.t
-      - run: prove -Inative-build/lib -Ilib -rv xt
-      - name: Check abrupt exit in a disposable temporary directory
-        run: |
-          perl -Ilib script/perl-pure-native --module Demo::Images eg/reverse.c
-          if ($LASTEXITCODE) { exit 1 }
-          $tmp=New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP (New-Guid).Guid)
-          $env:TMP=$env:TEMP=$tmp.FullName
-          perl -Inative-build/lib -Ilib -MDemo::Images -MPerl::Pure::Native -MPOSIX -e 'my $r=Perl::Pure::Native->load(Demo::Images::images())->function(q(reverse));die unless $r->(q(test)) eq q(tset);POSIX::_exit(23)'
-          if ($LASTEXITCODE -ne 23) { throw "Unexpected status $LASTEXITCODE" }
-          Get-ChildItem $tmp.FullName -Recurse
-          Remove-Item -LiteralPath $tmp.FullName -Recurse -Force
-          exit 0
+      - run: perl -Inative-build/lib -Ilib xt/bridge.t
+        env:
+          PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
