@@ -1,0 +1,33 @@
+name: Check the native TLS client with Linux kTLS
+
+on:
+  push:
+    branches: [check-tls-native-ktls]
+
+permissions:
+  contents: read
+
+jobs:
+  loopback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-tls
+          ref: dcde6322ada68c9ac5200cdd51160e7cd1feadf1
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-native
+          ref: e05d7346c259d7e80144dc42b84b44852ab9c1f5
+          path: ppn
+          persist-credentials: false
+      - name: Verify native records with the kernel receiver
+        run: |
+          uname -r
+          perl -Ilib -Ippn/lib -Idevelop/lib develop/check-ktls.pl auto chacha
+      - name: Verify the checkout-only Unix worker experiment
+        run: |
+          perl -Ilib -Ippn/lib -Idevelop/lib develop/check-workers.pl
+          perl -Ilib -Ippn/lib -Idevelop/lib develop/check-worker-stall.pl
