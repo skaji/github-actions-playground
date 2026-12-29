@@ -47,7 +47,8 @@ my sub inspect ($path) {
         my @dll = $info =~ /DLL Name:\s+(\S+)/g;
         die "Unexpected DLL imports: @dll" unless @dll == 1 && lc $dll[0] eq 'kernel32.dll';
         die "Expected AMD64 DLL" unless $info =~ /file format pei-x86-64/;
-        check_exports($info =~ /^\s*\[\s*\d+\]\s+(bridge_v1_\w+)\s*$/mg);
+        # Binutils versions differ in the ordinal, hint and RVA columns.
+        check_exports($info =~ /\b(bridge_v1_\w+)\s*$/mg);
         say "$path: " . (-s $path) . " bytes, imports @dll";
         return;
     }
