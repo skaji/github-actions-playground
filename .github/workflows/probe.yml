@@ -23,3 +23,7 @@ jobs:
           objdump -p (Get-Command perl.exe).Source | Select-String 'DLL Name|RunPerl|Perl_'
           gcc -shared -O3 probe.c -o probe.dll
           perl probe.pl
+          perl build-bridge.pl
+          objdump -p native-build/bridge-windows-amd64 | Select-String "bridge_v1|GetModule|GetProc|DLL Name"
+          Copy-Item native-build/bridge-windows-amd64 bridge.dll
+          perl -MDynaLoader -e "DynaLoader::dl_load_file(q(./bridge.dll),0) or die DynaLoader::dl_error()"
