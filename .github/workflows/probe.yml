@@ -10,15 +10,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        perl: ['5.24', '5.32', '5.40']
+        perl: ['5.24', '5.26', '5.28', '5.30']
     env:
       PPN_REQUIRE_BRIDGE: 1
       PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
     steps:
       - uses: actions/checkout@v7
         with:
-          repository: skaji/perl-pure-native
-          ref: ad337317fdb4ca06f3427252d7ebc58273b97d09
           persist-credentials: false
       - run: perl develop/build-bridge.pl
       - run: perl develop/embed-bridge.pl

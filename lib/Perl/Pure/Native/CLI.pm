@@ -26,7 +26,7 @@ my sub compile ($source) {
     my $dir = File::Temp->newdir;
     my $path = File::Spec->catfile("$dir", $windows ? 'image.dll' : 'image.so');
     my @flags = $windows ? '-shared' : $^O eq 'darwin' ? '-bundle' : qw(-shared -fPIC);
-    system { $cc } $cc, '-O3', @flags, File::Spec->rel2abs($source), '-o', $path;
+    system { $cc } $cc, '-O3', '-std=c11', @flags, File::Spec->rel2abs($source), '-o', $path;
     die "Cannot run $cc: $!\n" if $? == -1;
     die "Failed to compile $source with $cc\n" if $?;
     return ($target => read_image($target, $path));

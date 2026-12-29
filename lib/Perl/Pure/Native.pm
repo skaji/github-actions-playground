@@ -71,7 +71,7 @@ sub target () {
     return "$^O-$arch";
 }
 
-sub write_image ($fh, $bytes) {
+my sub write_image ($fh, $bytes) {
     binmode $fh, ':raw' or die "Cannot set native image mode: $!";
     my $offset = 0;
     while ($offset < length $bytes) {
@@ -100,7 +100,7 @@ my sub load_memfd ($bytes) {
 my sub load_file ($bytes) {
     if ($^O eq 'MSWin32') {
         require Perl::Pure::Native::Windows;
-        return Perl::Pure::Native::Windows::load($bytes);
+        return Perl::Pure::Native::Windows::load($bytes, \&write_image);
     }
     require File::Temp;
     # A writable parent without the sticky bit would let another user
@@ -186,6 +186,7 @@ sub load ($class, $source, $mode = 'auto') {
 }
 
 sub function ($self, $name) {
+    die "Native DLL unavailable during teardown" if $^O eq 'MSWin32' && ${^GLOBAL_PHASE} eq 'DESTRUCT';
     die "Invalid native function" unless defined($name) && !ref($name)
         && $name =~ /\A[A-Za-z_][A-Za-z0-9_]*\z/;
     return $self->{handle}{calls}{$name} if $self->{handle}{calls}{$name};

@@ -4,6 +4,7 @@ use warnings;
 use experimental qw(lexical_subs signatures);
 
 use DynaLoader ();
+use File::Spec ();
 use File::Temp ();
 require Win32 if $^O eq 'MSWin32';
 
@@ -11,25 +12,28 @@ require Win32 if $^O eq 'MSWin32';
 # teardown, including for XSUBs inherited by a cloned interpreter.
 my @mappings;
 
-sub load ($bytes) {
+sub load ($bytes, $write_image) {
     my $dir = File::Temp->newdir('ppn-XXXXXXXX', TMPDIR => 1);
     my $fh = File::Temp->new(DIR => "$dir", SUFFIX => '.dll');
-    Perl::Pure::Native::write_image($fh, $bytes);
-    my $path = $fh->filename;
+    $write_image->($fh, $bytes);
+    my $path = File::Spec->rel2abs($fh->filename);
     close $fh or die "Close $path: $!";
     my $lib = DynaLoader::dl_load_file($path, 0)
         or die "Load native DLL: " . DynaLoader::dl_error();
     $fh->unlink_on_destroy(0);
     $dir->unlink_on_destroy(0);
-    push @mappings, bless { lib => $lib, path => $path, dir => "$dir" }, __PACKAGE__;
+    push @mappings, bless { lib => $lib, path => $path, dir => File::Spec->rel2abs("$dir") }, __PACKAGE__;
     return { lib => $lib, path => $path };
 }
 
 sub CLONE {
     # DynaLoader's own CLONE may not have initialized its context yet.
+    # A failed clone must never free a reference owned by its parent.
+    my @original = map { delete $_->{lib} } @mappings;
     for my $mapping (@mappings) {
         my $lib = Win32::LoadLibrary($mapping->{path});
-        die "Cannot retain native DLL" unless $lib && $lib == $mapping->{lib};
+        $mapping->{lib} = $lib;
+        die "Cannot retain native DLL" unless $lib && $lib == shift @original;
     }
 }
 

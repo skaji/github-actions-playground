@@ -20,7 +20,7 @@ plan skip_all => $@ unless $target;
 my $windows = $^O eq 'MSWin32';
 my $dir = File::Temp::tempdir(CLEANUP => 1);
 my $library = "$dir/test." . ($windows ? 'dll' : 'so');
-system($ENV{CC} // ($windows ? 'gcc' : 'cc'), '-O3', '-shared', $windows ? () : '-fPIC', 'eg/reverse.c',
+system($ENV{CC} // ($windows ? 'gcc' : 'cc'), '-O3', '-std=c11', '-shared', $windows ? () : '-fPIC', 'eg/reverse.c',
     'xt/identity.c', '-o', $library) == 0 or die "Cannot build test library";
 my $bytes = do {
     open my $fh, '<:raw', $library or die "Open $library: $!";
