@@ -1,0 +1,60 @@
+name: Check Windows script wrappers
+on:
+  push:
+    branches: [verify-cpm-script-windows]
+permissions:
+  contents: read
+jobs:
+  wrappers:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-native
+          ref: 2a05dddae85d2e02623409b11de92db00d874b91
+          persist-credentials: false
+      - name: Prepare a local distribution and a one-line cpm change
+        run: |
+          git -c tar.umask=0002 archive --format=tar.gz -9 --prefix=Perl-Pure-Native-v0.0.1/ --output=test.tar.gz HEAD
+          curl.exe -fsSLo cpm https://github.com/skaji/cpm/releases/download/v1.1.7/cpm
+          if ((Get-FileHash cpm).Hash -ne "7375479d039ed1fc97e79e6a333b72e5536247d6fd52ca7e2aac16b0142da959") { throw "Invalid cpm" }
+          @'
+          use strict;
+          use warnings;
+          use IO::Uncompress::Gunzip qw(gunzip);
+          open my $fh, '<:raw', 'cpm' or die $!;
+          while (<$fh>) { last if /^__DATA__/ }
+          gunzip($fh, \my $source) or die "gunzip failed";
+          my $from = q!make_executable($_)for grep {m{\Ablib/script/}}values%file;!;
+          my $to = q!make_executable($file{$_}) for @script;!;
+          $source =~ s/\Q$from\E/$to/ or die "unexpected static builder";
+          open my $out, '>:raw', 'patched' or die $!;
+          print $out $source;
+          close $out or die $!;
+          '@ | perl -
+      - name: Compare the two static installations
+        run: |
+          foreach ($tool in 'cpm', 'patched') {
+            perl $tool install --static-install --home "home-$tool" -L "local-$tool" --no-report-perl-version test.tar.gz
+            if ($LASTEXITCODE) { throw "Install failed" }
+            $cli="local-$tool/bin/perl-pure-native"
+            Get-ChildItem "local-$tool/bin" | ForEach-Object { Write-Host "$tool installed $($_.Name)" }
+            if (!(Test-Path $cli) -or ((Test-Path "$cli.bat") -ne ($tool -eq 'patched'))) { throw "Unexpected scripts" }
+          }
+          $env:PERL5LIB="$pwd/local-patched/lib/perl5"
+          & "./local-patched/bin/perl-pure-native.bat" --help
+      - name: Check the Module::Build::Tiny installation
+        run: |
+          perl cpm install -L deps 'Module::Build::Tiny~0.053'
+          if ($LASTEXITCODE) { throw "Failed to install Module::Build::Tiny" }
+          $env:PERL5LIB="$pwd/deps/lib/perl5"
+          perl -MModule::Build::Tiny -E 'say $Module::Build::Tiny::VERSION'
+          perl Build.PL --install_base "$pwd/mbt"
+          if ($LASTEXITCODE) { throw "Failed to configure" }
+          perl Build
+          if ($LASTEXITCODE) { throw "Failed to build" }
+          perl Build install
+          if ($LASTEXITCODE) { throw "Failed to install" }
+          Get-ChildItem mbt/bin | ForEach-Object { Write-Host "Module::Build::Tiny installed $($_.Name)" }
+          $env:PERL5LIB="$pwd/mbt/lib/perl5"
+          & "./mbt/bin/perl-pure-native.bat" --help
