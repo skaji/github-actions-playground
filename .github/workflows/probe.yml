@@ -22,16 +22,16 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           gcc -shared -O3 eg/reverse.c -o reverse.dll
       - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: perl -Inative-build/lib -Ilib xt/bridge.t
+      - run: ./test-worker.ps1
       - uses: shogo82148/actions-setup-perl@v1
         with:
           distribution: strawberry
           perl-version: '5.38'
       - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: perl -Inative-build/lib -Ilib xt/bridge.t
+      - run: ./test-worker.ps1
       - uses: shogo82148/actions-setup-perl@v1
         with:
           distribution: strawberry
           perl-version: '5.42'
       - run: perl -Inative-build/lib -Ilib eg/reverse.pl hello
-      - run: perl -Inative-build/lib -Ilib xt/bridge.t
+      - run: ./test-worker.ps1

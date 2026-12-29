@@ -25,6 +25,7 @@ sub load ($bytes) {
 }
 
 sub CLONE {
+    warn "CLONE\n"; return if $ENV{NOCLONE};
     for my $mapping (@mappings) {
         $mapping->{lib} = DynaLoader::dl_load_file($mapping->{path}, 0)
             or die "Cannot retain native DLL: " . DynaLoader::dl_error();
@@ -32,6 +33,7 @@ sub CLONE {
 }
 
 sub DESTROY ($self) {
+    warn "DESTROY $self->{path}\n"; return if $ENV{NOCLONE} && !$ENV{NOWORKER};
     return unless $self->{lib};
     DynaLoader::dl_unload_file($self->{lib});
     # Only the last interpreter can remove the mapped file.

@@ -113,8 +113,8 @@ my sub repeated () {
 }
 ok repeated(), 'repeated calls preserve the surrounding argument stack';
 SKIP: {
-    skip 'Perl threads unavailable', 2 unless $Config{useithreads} && eval { require threads; 1 };
-    my @workers = map { threads->create(\&repeated) } 1 .. 2;
+    skip 'Perl threads unavailable', 2 unless !$ENV{NOWORKER} && $Config{useithreads} && eval { require threads; 1 };
+    my @workers = map { threads->create(sub { warn "IN\n"; my $r = repeated(); warn "OUT\n"; $r }) } 1 .. 2;
     ok $_->join, 'cloned interpreter and localized buffers' for @workers;
 }
 
