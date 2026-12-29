@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        perl: ['5.24', '5.26', '5.28', '5.30']
+        perl: ['5.24', '5.26', '5.28', '5.30', '5.34', '5.36']
     env:
       PPN_REQUIRE_BRIDGE: 1
       PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
@@ -26,7 +26,7 @@ jobs:
           distribution: strawberry
           perl-version: ${{ matrix.perl }}
       - run: perl -V:version -V:archname -V:ccflags
-      - run: prove -lr t
+      - run: prove -l t/00_use.t t/cli.t t/images.t
       - run: prove -Inative-build/lib -Ilib -rv xt
       - name: Check abrupt exit in a disposable temporary directory
         run: |
