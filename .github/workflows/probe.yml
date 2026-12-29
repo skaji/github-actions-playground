@@ -1,21 +1,91 @@
-name: Check the macOS 26 toolchain
+name: Test a single-file Perl application
 on:
   push:
     branches: [test-ppn-windows]
 permissions:
   contents: read
+env:
+  REVISION: b0c34e5aa1185c8929b241e359de3ad7bff8c227
 jobs:
-  macos:
-    runs-on: macos-26
-    env:
-      PPN_REQUIRE_BRIDGE: 1
+  build:
+    strategy: &platforms
+      fail-fast: false
+      matrix:
+        include:
+          - { target: darwin-amd64, runner: macos-15-intel, cc: cc, flags: '-bundle -mmacosx-version-min=11.0' }
+          - { target: darwin-arm64, runner: macos-26, cc: cc, flags: '-bundle -mmacosx-version-min=11.0' }
+          - { target: linux-amd64, runner: ubuntu-24.04, cc: cc, flags: '-shared -fPIC -nostdlib' }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, cc: cc, flags: '-shared -fPIC -nostdlib' }
+          - { target: windows-amd64, runner: windows-latest, cc: gcc, flags: '-shared -s' }
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
-      - run: perl -V:version -V:archname
-      - run: prove -l t/00_use.t t/images.t t/cli.t
-      - run: prove -lr xt
-      - run: perl develop/build-bridge.pl
-      - run: perl develop/embed-bridge.pl
-      - run: perl -Inative-build/lib -Ilib xt/bridge.t
-        env:
-          PPN_EXPECT_BRIDGE: native-build/lib/Perl/Pure/Native/Bridge.pm
+        with:
+          repository: skaji/perl-pure-native
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - run: ${{ matrix.cc }} -O3 ${{ matrix.flags }} eg/reverse.c -o ${{ matrix.target }}.dll
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reverse-${{ matrix.target }}
+          path: ${{ matrix.target }}.dll
+          if-no-files-found: error
+  pack:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: skaji/perl-pure-native
+          ref: ${{ env.REVISION }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: reverse-*
+          path: images
+          merge-multiple: true
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libapp-fatpacker-perl
+      - run: |
+          args=()
+          for t in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64 windows-amd64; do
+            args+=(--image "$t=images/$t.dll")
+          done
+          perl -Ilib script/perl-pure-native --module My::App::Images "${args[@]}"
+          mkdir -p demo/lib/Perl/Pure/Native demo/lib/My/App
+          cp lib/Perl/Pure/Native.pm demo/lib/Perl/Pure/
+          cp lib/Perl/Pure/Native/{Bridge,Windows,Memfd}.pm demo/lib/Perl/Pure/Native/
+          cp lib/My/App/Images.pm demo/lib/My/App/
+          cd demo
+          cat >main.pl <<'END'
+          #!/usr/bin/env perl
+          use v5.24;
+          use warnings;
+          use My::App::Images;
+          use Perl::Pure::Native;
+          my $lib = Perl::Pure::Native->load(My::App::Images::images());
+          my $reverse = $lib->function('reverse');
+          my $output = $reverse->($ARGV[0] // 'hello');
+          die "Input exceeds output capacity\n" unless defined $output;
+          say $output;
+          END
+          fatpack file main.pl > ../reverse.pl
+          cd ..
+          sha256sum reverse.pl
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reverse-app
+          path: reverse.pl
+          if-no-files-found: error
+  run:
+    needs: pack
+    strategy: *platforms
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: reverse-app
+      - run: perl -MDigest::SHA -e "print Digest::SHA->new(256)->addfile('reverse.pl', 'b')->hexdigest"
+      - run: perl reverse.pl hello
+      - run: perl -e 'open my $fh, "-|", $^X, "reverse.pl", "123abc" or die; my $r = <$fh>; close $fh or die; chomp $r; die $r unless $r eq "cba321"'
