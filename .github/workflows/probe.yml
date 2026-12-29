@@ -31,4 +31,6 @@ jobs:
           perl cpm install -L deps 'Module::Build::Tiny~0.053'
       - run: |
           $env:PERL5LIB="$pwd/deps/lib/perl5"
+          $file="develop/rehearse-release.pl"
+          (Get-Content $file -Raw).Replace('my @command = $^O eq ''MSWin32'' ?', 'say for glob("$prefix/bin/*"); my @command = $^O eq ''MSWin32'' && -f "$cli.bat" ?').Replace(': ($cli);', ': ($^X, $cli);') | Set-Content $file
           perl develop/rehearse-release.pl --archive test.tar.gz --cpm cpm
