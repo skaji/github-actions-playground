@@ -1,0 +1,21 @@
+name: Measure macOS queue time
+
+on:
+  push:
+    branches: [probe-macos-queue]
+
+permissions: {}
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 2
+    steps:
+      - run: |
+          date -u
+          sw_vers
+          uname -m
